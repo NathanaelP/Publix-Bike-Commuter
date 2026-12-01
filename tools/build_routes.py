@@ -305,6 +305,110 @@ class PublicRoads:
         return False
 
 
+# Planned routes are checked and re-planned above, but the app also re-routes
+# live from wherever the rider is, and a park the planned routes never touched
+# can still look like a shortcut from there. So every path inside a sizeable
+# park near home and near a route is blocked outright as well, nearest home
+# first, up to a cap that keeps each live request a sensible size (BRouter
+# takes 500+ points; 450 leaves room for the route-found ones).
+BLOCK_RADIUS_KM = 15        # bike-commuting range from home
+BLOCK_MIN_PARK_M = 300      # smaller parks are not useful shortcuts
+BLOCK_SPACING_M = 100       # a no-go point every this far along a park path
+BLOCK_CAP = 450
+PATH_TILE = 0.05
+
+
+def fetch_paths_tile(box):
+    """Off-road ways in one tile, cached like the street tiles."""
+    cache = CACHE / ("paths_%.2f_%.2f_%.2f_%.2f.json" % box)
+    if cache.exists():
+        return json.load(open(cache))
+    hw = "|".join(sorted(OFFROAD))
+    body = urllib.parse.urlencode({"data": (
+        "[out:json][timeout:120];"
+        f'way["highway"~"^({hw})$"]({box[0]},{box[1]},{box[2]},{box[3]});out tags geom;')}).encode()
+    for attempt in range(4):
+        for endpoint in OVERPASS:
+            try:
+                req = urllib.request.Request(
+                    endpoint, data=body, headers={"User-Agent": "PublixBikeCommuter/1.0"})
+                with urllib.request.urlopen(req, timeout=150) as fh:
+                    raw = json.load(fh)
+                ways = [[(p["lon"], p["lat"]) for p in el["geometry"]]
+                        for el in raw.get("elements", []) if el.get("geometry")]
+                cache.write_text(json.dumps(ways))
+                return ways
+            except Exception as exc:  # noqa: BLE001 - try the next mirror
+                print(f"    paths from {endpoint.split('/')[2]}: {exc}", file=sys.stderr)
+                time.sleep(2)
+        time.sleep(8 * (attempt + 1))
+    raise SystemExit("could not fetch park paths from Overpass; re-run later")
+
+
+def park_path_blocks(parks, roads, home, route_dir):
+    """No-go points along every path inside sizeable parks near home and routes."""
+    cell = 0.005
+    cells = set()
+    for f in route_dir.glob("*.json"):
+        for route in json.load(open(f)).values():
+            for seg in route.get("segments", []):
+                for lon, lat in seg["coords"]:
+                    cells.add((math.floor(lon / cell), math.floor(lat / cell)))
+    near_route = {(x + dx, y + dy) for x, y in cells for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+    hlat, hlon = home
+    dlat = BLOCK_RADIUS_KM / 110.54
+    dlon = BLOCK_RADIUS_KM / (111.32 * math.cos(math.radians(hlat)))
+    chosen = []
+    for park in parks:
+        x0, y0, x1, y1 = park["bbox"]
+        if haversine_m((x0, y0), (x1, y1)) < BLOCK_MIN_PARK_M:
+            continue
+        if x1 < hlon - dlon or x0 > hlon + dlon or y1 < hlat - dlat or y0 > hlat + dlat:
+            continue
+        if any((math.floor(a / cell), math.floor(b / cell)) in near_route
+               for a, b, _, _ in park["segs"]):
+            chosen.append(park)
+    print(f"  {len(chosen)} sizeable parks within {BLOCK_RADIUS_KM} km of home and near a route")
+
+    lo_lat = math.floor((hlat - dlat) / PATH_TILE) * PATH_TILE
+    lo_lon = math.floor((hlon - dlon) / PATH_TILE) * PATH_TILE
+    points, seen = [], set()
+    lat = lo_lat
+    while lat < hlat + dlat:
+        lon = lo_lon
+        while lon < hlon + dlon:
+            box = (round(lat, 2), round(lon, 2), round(lat + PATH_TILE, 2), round(lon + PATH_TILE, 2))
+            if any(not (p["bbox"][2] < box[1] or p["bbox"][0] > box[3] or
+                        p["bbox"][3] < box[0] or p["bbox"][1] > box[2]) for p in chosen):
+                for way in fetch_paths_tile(box):
+                    last = None
+                    for k in range(len(way)):
+                        a = way[k]
+                        b = way[k + 1] if k + 1 < len(way) else a
+                        n = max(1, int(haversine_m(a, b) // 20))
+                        for j in range(n):
+                            q = (a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n)
+                            if last is not None and haversine_m(last, q) < BLOCK_SPACING_M:
+                                continue
+                            park = in_park(chosen, *q)
+                            if not park or roads.near(q[0], q[1], ROAD_CLEAR_M):
+                                continue
+                            key = (round(q[0], 4), round(q[1], 4))
+                            if key in seen:
+                                continue
+                            seen.add(key)
+                            last = q
+                            points.append((haversine_m((hlon, hlat), q), q, park["name"] or "a park"))
+            lon += PATH_TILE
+        lat += PATH_TILE
+    points.sort()
+    if len(points) > BLOCK_CAP:
+        print(f"  {len(points)} park-path points; keeping the {BLOCK_CAP} nearest home "
+              f"(out to {points[BLOCK_CAP - 1][0] / 1000:.1f} km)")
+        points = points[:BLOCK_CAP]
+    return [((round(q[0], 6), round(q[1], 6), NOGO_RADIUS_M), name) for _, q, name in points]
+
+
 def park_trail_nogos(props, coords, parks, roads):
     """No-go points for each stretch of the route on a path inside a park."""
     msgs = props.get("messages") or []
@@ -636,6 +740,9 @@ def main():
     ap.add_argument("--limit", type=int, help="only the N nearest stores")
     ap.add_argument("--resume", action="store_true",
                     help="skip stores whose route file already exists")
+    ap.add_argument("--park-blocks-only", action="store_true",
+                    help="only recompute the park-path blocks in data/avoid.json, "
+                         "from the routes already built")
     ap.add_argument("--fresh-nogos", action="store_true",
                     help="ignore data/avoid.json and find the park paths to block again")
     ap.add_argument("--fetch-names", action="store_true",
@@ -672,8 +779,12 @@ def main():
     avoid_path = ROOT / "data" / "avoid.json"
     nogos = []
     if avoid_path.exists() and not args.fresh_nogos:
-        nogos = [tuple(n) for n in json.load(open(avoid_path))["nogos"]]
+        prev = json.load(open(avoid_path))
+        nogos = [tuple(n) for n in prev.get("found", prev["nogos"])]
     nogo_parks = {}
+    if args.park_blocks_only:
+        write_avoid(avoid_path, nogos, set(), parks, roads, start, out_dir)
+        return
 
     def plan(store):
         """Route one store with both profiles; return (detail, park no-gos hit)."""
@@ -744,6 +855,7 @@ def main():
                     "these with every live route request.",
             "nogos": [list(n) for n in nogos],
         }, separators=(",", ":")) + "\n")
+    write_avoid(avoid_path, nogos, set(nogo_parks.values()), parks, roads, start, out_dir)
     if pending:
         print(f"\nWARNING: {len(pending)} stores still route through a park: "
               + ", ".join(s["ref"] for s in pending), file=sys.stderr)
@@ -765,6 +877,25 @@ def main():
           f"({idx_path.stat().st_size / 1024:.0f} KB, {len(summary)} stores)")
     print(f"wrote {out_dir.relative_to(ROOT)}/ "
           f"({detail_bytes / 1024 / 1024:.1f} MB across {len(summary)} files)")
+
+
+def write_avoid(path, found, found_parks, parks, roads, home, route_dir):
+    """data/avoid.json: the route-found no-go points plus the park-path blocks."""
+    print("blocking paths inside parks near home, for live re-routes...")
+    blocks = park_path_blocks(parks, roads, home, route_dir)
+    found = [list(n) for n in found]
+    blocked = [list(n) for n, _ in blocks]
+    path.write_text(json.dumps({
+        "note": "BRouter no-go points on paths inside parks, which may be closed when "
+                "you ride: 'found' are paths planned routes tried, 'blocked' every path "
+                "in sizeable parks near home. Built by tools/build_routes.py; the app "
+                "sends 'nogos' (both) with every live route request.",
+        "found": found,
+        "blocked": blocked,
+        "parks": sorted({name for _, name in blocks} | set(found_parks)),
+        "nogos": found + [n for n in blocked if n not in found],
+    }, separators=(",", ":")) + "\n")
+    print(f"  {len(blocks)} park-path points blocked")
 
 
 def strip_detail(route):
