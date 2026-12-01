@@ -67,8 +67,10 @@ FOOTWAY_COST = (
 #   when the sidewalk is drawn as its own way) is ridden on that sidewalk, so it
 #   costs no more than a sidewalk, whatever the traffic. Separately drawn
 #   sidewalks are often in pieces, so the road itself stands in for them.
-# - A road mapped with no sidewalk puts the rider in the traffic lane: dearer,
-#   and much dearer on through roads.
+# - A road mapped with no sidewalk puts the rider in the traffic lane, so it
+#   carries a flat surcharge (added, not multiplied, so a road that is already
+#   dear, like a Disney parkway, is not priced into a 40 km detour), larger on
+#   through roads than on side streets.
 # - Sidewalks are unmapped on many roads. A main road with a bike lane is a
 #   modern urban design and nearly always has sidewalks too, so it is priced as
 #   probably having one; a side street with nothing mapped is priced a little
@@ -100,8 +102,8 @@ COSTFACTOR = (
   if greater costfactor_base 9990 then costfactor_base
   else if is_parktrail then multiply costfactor_base {park}
   else if ( and has_sidewalk is_carriageway ) then min costfactor_base {road_sidewalk}
-  else if ( and no_sidewalk is_throughroad ) then multiply costfactor_base {nosw_through}
-  else if ( and no_sidewalk isresidentialorliving ) then multiply costfactor_base {nosw_residential}
+  else if ( and no_sidewalk is_throughroad ) then add costfactor_base {nosw_through}
+  else if ( and no_sidewalk isresidentialorliving ) then add costfactor_base {nosw_residential}
   else if ( and sidewalk_unknown and is_arterial hascycleway ) then min costfactor_base {unknown_arterial_bikelane}
   else if ( and sidewalk_unknown isresidentialorliving ) then max costfactor_base {unknown_residential}
   else costfactor_base
@@ -134,8 +136,8 @@ PROFILES = {
                     "have a sidewalk, and roads mapped with no sidewalk cost more. "
                     "Park trails are avoided."),
         "footway": ("1.45", "2.2"),
-        "sidewalk": {"fw_sidewalk": "1.1", "road_sidewalk": "1.15", "nosw_through": "1.7",
-                     "nosw_residential": "1.5", "park": "3.0",
+        "sidewalk": {"fw_sidewalk": "1.1", "road_sidewalk": "1.15", "nosw_through": "0.8",
+                     "nosw_residential": "0.3", "park": "3.0",
                      "unknown_arterial_bikelane": "1.3", "unknown_residential": "1.3"},
         "roads": road_costs("4.0", "15", "1.8", "5", "1.15", "2.2"),
     },
@@ -145,8 +147,8 @@ PROFILES = {
                     "so the route will take a real detour to stay on sidewalks. "
                     "Park trails are avoided."),
         "footway": ("1.15", "1.8"),
-        "sidewalk": {"fw_sidewalk": "1.0", "road_sidewalk": "1.05", "nosw_through": "2.2",
-                     "nosw_residential": "1.8", "park": "3.0",
+        "sidewalk": {"fw_sidewalk": "1.0", "road_sidewalk": "1.05", "nosw_through": "1.2",
+                     "nosw_residential": "0.6", "park": "3.0",
                      "unknown_arterial_bikelane": "1.3", "unknown_residential": "1.3"},
         "roads": road_costs("9.0", "30", "3.5", "12", "1.6", "4.0"),
     },

@@ -391,8 +391,8 @@ assign costfactor =
   if greater costfactor_base 9990 then costfactor_base
   else if is_parktrail then multiply costfactor_base 3.0
   else if ( and has_sidewalk is_carriageway ) then min costfactor_base 1.15
-  else if ( and no_sidewalk is_throughroad ) then multiply costfactor_base 1.7
-  else if ( and no_sidewalk isresidentialorliving ) then multiply costfactor_base 1.5
+  else if ( and no_sidewalk is_throughroad ) then add costfactor_base 0.8
+  else if ( and no_sidewalk isresidentialorliving ) then add costfactor_base 0.3
   else if ( and sidewalk_unknown and is_arterial hascycleway ) then min costfactor_base 1.3
   else if ( and sidewalk_unknown isresidentialorliving ) then max costfactor_base 1.3
   else costfactor_base
