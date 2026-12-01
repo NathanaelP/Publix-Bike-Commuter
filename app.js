@@ -1659,6 +1659,7 @@ function startNav() {
   setSheet('peek');
   el.navVerb.textContent = 'Getting your location…';
   el.navDist.textContent = '—';
+  el.navTimeLeft.textContent = el.navDistLeft.textContent = el.navArrive.textContent = '—';
   el.btnCompass.hidden = false;
   R.heading = null; R.lastFix = null;
   keepAwake(true);
@@ -1748,8 +1749,9 @@ function onPosition(pos) {
   var share = proj.totalM ? Math.min(1, Math.max(0, 1 - proj.alongM / proj.totalM)) : 1;
   var remainM = route.distance_m * share;
   var remainS = secondsFor(remainM);
-  el.navRemaining.textContent = fmtDistShort(remainM) + ' left · ' +
-    fmtDur(remainS) + ' · arrive ' + fmtClock(remainS);
+  el.navTimeLeft.textContent = fmtDur(remainS);
+  el.navDistLeft.textContent = fmtDistShort(remainM);
+  el.navArrive.textContent = fmtClock(remainS).replace(/\s?[AP]M$/i, '');
 
   if (remainM < 40) {
     el.navDist.textContent = 'Arrived';
@@ -1965,7 +1967,7 @@ function boot(storesDoc, indexDoc) {
    'listView', 'detailView', 'listCount', 'storeList', 'pace', 'paceOut', 'btnBack',
    'dStore', 'dAddr', 'dTime', 'dTimeLbl', 'dDist', 'dArrive', 'dRoadBar', 'dRoadLegend', 'dWarn',
    'dSteps', 'dStepCount', 'dHours', 'btnNav', 'btnGmaps', 'btnCall', 'navBanner',
-   'navIcon', 'navDist', 'navVerb', 'navRemaining', 'btnStopNav', 'toast', 'startLabel',
+   'navIcon', 'navDist', 'navVerb', 'navTimeLeft', 'navDistLeft', 'navArrive', 'btnStopNav', 'toast', 'startLabel',
    'btnCompass', 'rotAttr', 'btnHome', 'btnRecord', 'recPill', 'recText', 'btnRides',
    'ridesView', 'btnRidesBack', 'rideList', 'rideCount'
   ].forEach(function (id) { el[id] = document.getElementById(id); });

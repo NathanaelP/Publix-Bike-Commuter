@@ -174,36 +174,52 @@ body {
 
 /* ------------------------------------------------------------- nav banner */
 
+/* Read at a glance on a bouncing bike: big numbers, and a dark green fixed in
+   both themes so white text keeps strong contrast (about 7.5:1). */
 .navbanner {
   position: fixed;
   inset: calc(8px + var(--safe-t)) 8px auto 8px;
   z-index: 700;
-  padding: 11px 13px;
+  padding: 12px 14px;
   border-radius: var(--r);
-  background: var(--green);
+  background: #14602f;
   color: #fff;
   box-shadow: 0 4px 18px rgba(13, 22, 30, .3);
 }
 .navbanner-main { display: flex; align-items: center; gap: 12px; }
 .navbanner-icon {
-  flex: none; width: 34px; height: 34px;
-  fill: none; stroke: #fff; stroke-width: 2;
+  flex: none; width: 46px; height: 46px;
+  fill: none; stroke: #fff; stroke-width: 2.4;
   stroke-linecap: round; stroke-linejoin: round;
 }
 .navbanner-text { min-width: 0; }
-.navbanner-dist { font-size: 21px; font-weight: 700; letter-spacing: -.02em; }
+.navbanner-dist {
+  font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
 .navbanner-verb {
-  font-size: 13.5px; opacity: .95;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 17px; font-weight: 600; line-height: 1.25;
+  /* Two lines rather than cutting a long street name off. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .navbanner-foot {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, .28);
-  font-size: 12.5px;
+  display: flex; align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, .35);
 }
+.navstat { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.navstat b {
+  font-size: clamp(18px, 5.5vw, 23px); font-weight: 800; line-height: 1.1; letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.navstat span {
+  font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  opacity: .85;
+}
+.navbanner-foot .btn { flex: none; align-self: center; padding: 10px 14px; font-size: 15px; }
 
 /* ------------------------------------------------------------------ sheet */
 
@@ -653,7 +669,7 @@ body {
     height: auto !important;
     border-radius: var(--r);
   }
-  .sheet.has-nav { top: calc(124px + var(--safe-t)); }
+  .sheet.has-nav { top: calc(196px + var(--safe-t)); }
   .grab { display: none; }
   .sheet-body { padding-top: 16px; }
   .maptools { bottom: 18px; right: 424px; }
