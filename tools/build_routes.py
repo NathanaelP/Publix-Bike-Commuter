@@ -370,6 +370,12 @@ def fetch_road_names(bbox, tile=0.15, fetch=False):
     legacy = CACHE / "roads.json"
     if legacy.exists():
         roads.extend(json.load(open(legacy)))
+    # The street tiles tools/build_streets.py caches carry the same shape.
+    for f in sorted(CACHE.glob("streets_*.json")):
+        try:
+            roads.extend(w for w in json.load(open(f)) if w.get("name"))
+        except Exception:  # noqa: BLE001 - ignore a half-written cache file
+            continue
     for f in sorted(CACHE.glob("roads_*.json")):
         try:
             roads.extend(json.load(open(f)))

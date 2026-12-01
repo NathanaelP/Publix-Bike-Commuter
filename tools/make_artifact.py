@@ -12,8 +12,10 @@ import argparse
 import json
 import math
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CACHE = ROOT / "tools" / ".cache"
 TEMPLATE = ROOT / "tools" / "artifact_template.html"
 
 # Only these road classes are drawn as the backdrop, weighted by importance.
@@ -49,13 +51,33 @@ def round_pts(points, nd=5):
     return out
 
 
+def street_tiles_as_overpass():
+    """The street-name tiles (tools/build_streets.py) in Overpass's shape."""
+    seen, elements = set(), []
+    for f in sorted(CACHE.glob("streets_*.json")):
+        for way in json.load(open(f)):
+            key = (way.get("name"), tuple(map(tuple, way["geom"][:2])))
+            if key in seen:
+                continue
+            seen.add(key)
+            elements.append({
+                "tags": {"highway": way.get("hw"), "name": way.get("name") or ""},
+                "geometry": [{"lon": x, "lat": y} for x, y in way["geom"]],
+            })
+    return {"elements": elements}
+
+
 def build_basemap(path, bbox):
     """Roads inside the drawn area only — anything off-canvas is dead weight."""
-    if not path or not pathlib.Path(path).exists():
+    if path and pathlib.Path(path).exists():
+        raw = json.load(open(path))
+    elif list(CACHE.glob("streets_*.json")):
+        print("  basemap from the street-name tiles")
+        raw = street_tiles_as_overpass()
+    else:
         print("  no basemap source; the map will show routes only")
         return []
     min_lon, min_lat, max_lon, max_lat = bbox
-    raw = json.load(open(path))
     lines, clipped = [], 0
     for el in raw.get("elements", []):
         tags = el.get("tags", {})
@@ -109,6 +131,18 @@ def main():
         key=lambda k: routes_doc["routes"][k]["balanced"]["distance_m"],
     )[:args.count]
 
+    # The app names turns itself from data/streets.json; this page has no code
+    # for that, so fill in any unnamed turn from the same street tiles.
+    sys.path.insert(0, str(ROOT / "tools"))
+    from build_routes import RoadIndex  # noqa: E402
+    index = RoadIndex([w for f in sorted(CACHE.glob("streets_*.json"))
+                       for w in json.load(open(f)) if w.get("name")])
+
+    def street_for(step):
+        if step["street"] or step["icon"] == "arrive":
+            return step["street"]
+        return index.nearest_name((step["lon"], step["lat"]))
+
     stores, routes = [], {}
     for key in nearest:
         s = by_key[key]
@@ -129,7 +163,7 @@ def main():
                 "s": r["duration_s"],
                 "roads": [{"l": x["label"], "r": x["rating"], "m": x["m"],
                            "bl": x.get("bike_lane_m", 0)} for x in r["roads"]],
-                "steps": [{"v": x["verb"], "i": x["icon"], "st": x["street"],
+                "steps": [{"v": x["verb"], "i": x["icon"], "st": street_for(x),
                            "d": x["from_prev_m"]} for x in r["steps"]],
                 "segs": [{"r": x["rating"], "p": round_pts(rdp(x["coords"], 0.00012), 5)}
                          for x in r["segments"]],
