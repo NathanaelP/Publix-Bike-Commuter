@@ -60,6 +60,8 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+[hidden] { display: none !important; }
+
 #map { position: fixed; inset: 0; background: var(--bg-2); }
 
 /* ------------------------------------------------------------------ topbar */
@@ -172,36 +174,52 @@ body {
 
 /* ------------------------------------------------------------- nav banner */
 
+/* Read at a glance on a bouncing bike: big numbers, and a dark green fixed in
+   both themes so white text keeps strong contrast (about 7.5:1). */
 .navbanner {
   position: fixed;
   inset: calc(8px + var(--safe-t)) 8px auto 8px;
   z-index: 700;
-  padding: 11px 13px;
+  padding: 12px 14px;
   border-radius: var(--r);
-  background: var(--green);
+  background: #14602f;
   color: #fff;
   box-shadow: 0 4px 18px rgba(13, 22, 30, .3);
 }
 .navbanner-main { display: flex; align-items: center; gap: 12px; }
 .navbanner-icon {
-  flex: none; width: 34px; height: 34px;
-  fill: none; stroke: #fff; stroke-width: 2;
+  flex: none; width: 46px; height: 46px;
+  fill: none; stroke: #fff; stroke-width: 2.4;
   stroke-linecap: round; stroke-linejoin: round;
 }
 .navbanner-text { min-width: 0; }
-.navbanner-dist { font-size: 21px; font-weight: 700; letter-spacing: -.02em; }
+.navbanner-dist {
+  font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
 .navbanner-verb {
-  font-size: 13.5px; opacity: .95;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 17px; font-weight: 600; line-height: 1.25;
+  /* Two lines rather than cutting a long street name off. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .navbanner-foot {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, .28);
-  font-size: 12.5px;
+  display: flex; align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, .35);
 }
+.navstat { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.navstat b {
+  font-size: clamp(18px, 5.5vw, 23px); font-weight: 800; line-height: 1.1; letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.navstat span {
+  font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  opacity: .85;
+}
+.navbanner-foot .btn { flex: none; align-self: center; padding: 10px 14px; font-size: 15px; }
 
 /* ------------------------------------------------------------------ sheet */
 
@@ -225,11 +243,16 @@ body {
   flex: none;
   display: grid; place-items: center;
   width: 100%;
-  height: 26px;
+  height: 32px;
   padding: 0;
   border: 0;
   background: none;
   cursor: grab;
+  /* The sheet allows vertical panning; the handle must not, or the browser
+     claims the drag as a scroll after a few pixels and cancels it. */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .grab span {
   width: 38px; height: 4px;
@@ -387,7 +410,8 @@ body {
   margin-bottom: 18px;
 }
 .actions .btn { white-space: nowrap; }
-#btnNav { grid-column: 1 / -1; }
+.actions .btn-home { color: var(--green); border-color: var(--green); }
+.btn:disabled { opacity: .55; cursor: progress; }
 
 .btn {
   flex: 1;
@@ -523,13 +547,93 @@ body {
   font-size: 14px;
 }
 
+.me-wrap { position: relative; }
 .me-dot {
+  position: relative;
   width: 16px; height: 16px;
   border-radius: 50%;
   background: var(--route);
   border: 3px solid #fff;
   box-shadow: 0 0 0 6px rgba(21, 101, 216, .2), 0 1px 5px rgba(0, 0, 0, .4);
 }
+
+/* Heading arrow: a cone pointing the way the rider is moving. It is drawn in
+   map space, so on the heading-up map it points straight up the screen. */
+.me-head {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 0; height: 0;
+  margin: -27px 0 0 -10px;
+  border: 10px solid transparent;
+  border-bottom: 19px solid var(--route);
+  border-top: 0;
+  transform-origin: 10px 27px;
+  opacity: 0;
+  transition: transform .5s linear;
+}
+.has-heading .me-head { opacity: .85; }
+
+/* ---------------------------------------------------------------- ride log */
+.rec .rec-dot { fill: #d93025; }
+.rec.is-on { color: #fff; background: #d93025; border-color: #d93025; }
+.rec.is-on .rec-dot { fill: #fff; animation: rec-blink 1.2s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+.rec-pill {
+  position: fixed;
+  left: 8px;
+  bottom: calc(var(--sheet-h, 50vh) + 12px);
+  z-index: 520;
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 11px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(13, 22, 30, .15);
+  font-size: 13px; font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.rec-pill i { width: 9px; height: 9px; border-radius: 50%; background: #d93025; }
+.ride-hint { font-size: 13px; margin: 2px 0 10px; }
+.ridelist { list-style: none; margin: 0 0 18px; padding: 0; }
+.ridelist li { padding: 11px 0; }
+.ridelist li + li { border-top: 1px solid var(--line); }
+.ride-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ride-head b { font-size: 15px; }
+.ride-head span { flex: none; font-size: 12.5px; }
+.ride-stats { margin-top: 3px; font-variant-numeric: tabular-nums; }
+.ride-plan { margin-top: 1px; font-size: 13px; }
+.ride-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ride-actions .btn { flex: 0 1 auto; padding: 7px 11px; font-size: 13px; }
+.ride-actions .btn-del { color: var(--warn-ink); }
+.ride-empty { padding: 14px 0; color: var(--ink-2); }
+
+/* ---------------------------------------------------- heading-up rotation */
+#map.is-rotated {
+  inset: auto;
+  transform-origin: 50% 50%;
+  transition: transform .6s linear;
+}
+#map.is-rotated .leaflet-control-attribution { display: none; }
+#map.is-rotated .store-pin,
+#map.is-rotated .home-pin {
+  transform: rotate(var(--map-unrot, 0deg));
+  transition: transform .6s linear;
+}
+#map.is-rotated .store-pin.is-sel { transform: rotate(var(--map-unrot, 0deg)) scale(1.18); }
+.rot-attr {
+  position: fixed;
+  right: 60px;
+  bottom: calc(var(--sheet-h, 50vh) + 6px);
+  z-index: 500;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .8);
+  color: #333;
+  font-size: 10px;
+}
+.rot-attr a { color: inherit; }
+.compass svg { transition: transform .6s linear; }
 
 /* ---------------------------------------------------------------- toast */
 
@@ -565,7 +669,7 @@ body {
     height: auto !important;
     border-radius: var(--r);
   }
-  .sheet.has-nav { top: calc(124px + var(--safe-t)); }
+  .sheet.has-nav { top: calc(196px + var(--safe-t)); }
   .grab { display: none; }
   .sheet-body { padding-top: 16px; }
   .maptools { bottom: 18px; right: 424px; }

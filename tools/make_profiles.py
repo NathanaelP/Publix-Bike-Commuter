@@ -55,7 +55,63 @@ FOOTWAY_COST = (
     "  # Sidewalks: usable here, but slower than the carriageway and busy with\n"
     "  # driveways and people on foot, so priced above a quiet street and well\n"
     "  # below anything with fast traffic.\n"
-    "  else if ( highway=footway                   ) then ( if isunpaved then {fw_unpaved} else {fw} )",
+    "  else if ( highway=footway                   ) then ( if isunpaved then {fw_unpaved}\n"
+    "                                                   else if footway=sidewalk|crossing then {fw_sidewalk}\n"
+    "                                                   else {fw} )",
+)
+
+# Sidewalks and parks, applied on top of the stock cost so every other rule
+# (access, one-ways, steps) still holds:
+#
+# - A road mapped with a sidewalk (sidewalk=both/left/right/yes, or =separate
+#   when the sidewalk is drawn as its own way) is ridden on that sidewalk, so it
+#   costs no more than a sidewalk, whatever the traffic. Separately drawn
+#   sidewalks are often in pieces, so the road itself stands in for them.
+# - A road mapped with no sidewalk puts the rider in the traffic lane, so it
+#   carries a flat surcharge (added, not multiplied, so a road that is already
+#   dear, like a Disney parkway, is not priced into a 40 km detour), larger on
+#   through roads than on side streets.
+# - Sidewalks are unmapped on many roads. A main road with a bike lane is a
+#   modern urban design and nearly always has sidewalks too, so it is priced as
+#   probably having one; a side street with nothing mapped is priced a little
+#   above a known sidewalk, so routes stop zig-zagging through neighbourhoods
+#   (often with no or narrow sidewalks) to save a few metres.
+# - A path in a green area is very likely a park trail. Parks close (often at
+#   dusk), so such a "shortcut" may not exist when you ride. The build also
+#   blocks the park trails routes actually try (see tools/build_routes.py);
+#   this keeps live re-routes off them too.
+SIDEWALK_RULES = (
+    "assign costfactor\n",
+    """assign has_sidewalk = or sidewalk=both|left|right|yes|separate
+                        or sidewalk:both=yes|separate or sidewalk:left=yes|separate sidewalk:right=yes|separate
+assign no_sidewalk  = or sidewalk=no|none sidewalk:both=no
+assign sidewalk_unknown = and sidewalk= and sidewalk:both= and sidewalk:left= sidewalk:right=
+assign is_arterial = highway=primary|primary_link|secondary|secondary_link|trunk|trunk_link
+assign is_throughroad = highway=trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified
+assign is_carriageway = or is_throughroad isresidentialorliving
+assign is_parktrail = and highway=footway|path|cycleway|track|bridleway
+                      and ( not footway=sidewalk|crossing ) estimated_forest_class=4|5|6
+
+assign costfactor_base
+""",
+)
+
+COSTFACTOR = (
+    "assign priorityclassifier =",
+    """assign costfactor =
+  if greater costfactor_base 9990 then costfactor_base
+  else if is_parktrail then multiply costfactor_base {park}
+  else if ( and has_sidewalk is_carriageway ) then min costfactor_base {road_sidewalk}
+  else if ( and no_sidewalk is_throughroad ) then add costfactor_base {nosw_through}
+  else if ( and no_sidewalk isresidentialorliving ) then add costfactor_base {nosw_residential}
+  else if ( and sidewalk_unknown and is_arterial hascycleway ) then min costfactor_base {unknown_arterial_bikelane}
+  else if ( and sidewalk_unknown isresidentialorliving ) then max costfactor_base {unknown_residential}
+  else costfactor_base
+
+# report the tags the sidewalk rules read, so the build can label runs
+assign sidewalkUsage = or footway= sidewalk=
+
+assign priorityclassifier =""",
 )
 
 
@@ -75,17 +131,25 @@ def road_costs(trunk_bike, trunk, primary_bike, primary, secondary_bike, seconda
 
 PROFILES = {
     "florida-balanced": {
-        "summary": ("Everyday riding. Sidewalks allowed and priced sensibly; "
-                    "fast roads cost more than stock trekking, but a genuinely "
-                    "direct road with a bike lane can still win."),
+        "summary": ("Everyday riding. Sidewalks allowed and priced like a quiet "
+                    "street; fast roads cost more than stock trekking unless they "
+                    "have a sidewalk, and roads mapped with no sidewalk cost more. "
+                    "Park trails are avoided."),
         "footway": ("1.45", "2.2"),
+        "sidewalk": {"fw_sidewalk": "1.1", "road_sidewalk": "1.15", "nosw_through": "0.8",
+                     "nosw_residential": "0.3", "park": "3.0",
+                     "unknown_arterial_bikelane": "1.3", "unknown_residential": "1.3"},
         "roads": road_costs("4.0", "15", "1.8", "5", "1.15", "2.2"),
     },
     "florida-calm": {
-        "summary": ("Avoid traffic. Sidewalks and paths are strongly preferred "
-                    "and high-speed roads are priced near-prohibitively, so the "
-                    "route will take a real detour to stay off them."),
+        "summary": ("Avoid traffic. Sidewalks are the preferred surface and "
+                    "high-speed roads without one are priced near-prohibitively, "
+                    "so the route will take a real detour to stay on sidewalks. "
+                    "Park trails are avoided."),
         "footway": ("1.15", "1.8"),
+        "sidewalk": {"fw_sidewalk": "1.0", "road_sidewalk": "1.05", "nosw_through": "1.2",
+                     "nosw_residential": "0.6", "park": "3.0",
+                     "unknown_arterial_bikelane": "1.3", "unknown_residential": "1.3"},
         "roads": road_costs("9.0", "30", "3.5", "12", "1.6", "4.0"),
     },
 }
@@ -102,7 +166,13 @@ def build(base, key, spec):
     if old not in text:
         sys.exit("upstream profile changed: service-road cost line not found")
     fw, fw_unpaved = spec["footway"]
-    text = text.replace(old, new.format(fw=fw, fw_unpaved=fw_unpaved), 1)
+    text = text.replace(old, new.format(fw=fw, fw_unpaved=fw_unpaved,
+                                        fw_sidewalk=spec["sidewalk"]["fw_sidewalk"]), 1)
+
+    for old, new in (SIDEWALK_RULES, COSTFACTOR):
+        if text.count(old) != 1:
+            sys.exit(f"upstream profile changed: could not find\n  {old!r}")
+        text = text.replace(old, new.format(**spec["sidewalk"]), 1)
 
     old, new = spec["roads"]
     if old not in text:
