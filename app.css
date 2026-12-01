@@ -557,6 +557,41 @@ body {
 }
 .has-heading .me-head { opacity: .85; }
 
+/* ---------------------------------------------------------------- ride log */
+.rec .rec-dot { fill: #d93025; }
+.rec.is-on { color: #fff; background: #d93025; border-color: #d93025; }
+.rec.is-on .rec-dot { fill: #fff; animation: rec-blink 1.2s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+.rec-pill {
+  position: fixed;
+  left: 8px;
+  bottom: calc(var(--sheet-h, 50vh) + 12px);
+  z-index: 520;
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 11px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(13, 22, 30, .15);
+  font-size: 13px; font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.rec-pill i { width: 9px; height: 9px; border-radius: 50%; background: #d93025; }
+.ride-hint { font-size: 13px; margin: 2px 0 10px; }
+.ridelist { list-style: none; margin: 0 0 18px; padding: 0; }
+.ridelist li { padding: 11px 0; }
+.ridelist li + li { border-top: 1px solid var(--line); }
+.ride-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ride-head b { font-size: 15px; }
+.ride-head span { flex: none; font-size: 12.5px; }
+.ride-stats { margin-top: 3px; font-variant-numeric: tabular-nums; }
+.ride-plan { margin-top: 1px; font-size: 13px; }
+.ride-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ride-actions .btn { flex: 0 1 auto; padding: 7px 11px; font-size: 13px; }
+.ride-actions .btn-del { color: var(--warn-ink); }
+.ride-empty { padding: 14px 0; color: var(--ink-2); }
+
 /* ---------------------------------------------------- heading-up rotation */
 #map.is-rotated {
   inset: auto;
@@ -572,7 +607,7 @@ body {
 #map.is-rotated .store-pin.is-sel { transform: rotate(var(--map-unrot, 0deg)) scale(1.18); }
 .rot-attr {
   position: fixed;
-  left: 8px;
+  right: 60px;
   bottom: calc(var(--sheet-h, 50vh) + 6px);
   z-index: 500;
   padding: 1px 5px;

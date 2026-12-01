@@ -39,6 +39,9 @@
 </header>
 
 <div class="maptools">
+  <button id="btnRecord" class="iconbtn rec" type="button" title="Record a ride" aria-label="Record a ride" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle class="rec-dot" cx="12" cy="12" r="4.2" stroke="none"/></svg>
+  </button>
   <button id="btnCompass" class="iconbtn compass" type="button" hidden title="Heading up — tap for north up" aria-label="Heading up — tap for north up">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4 9h-8z" fill="#d93025" stroke="#d93025"/><path d="M12 21l-4-9h8z" fill="currentColor"/></svg>
   </button>
@@ -68,6 +71,8 @@
   </div>
 </div>
 
+<div id="recPill" class="rec-pill" hidden aria-live="polite"><i></i><span id="recText">Recording</span></div>
+
 <div id="rotAttr" class="rot-attr" hidden>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></div>
 
 <!-- Bottom sheet -->
@@ -79,6 +84,7 @@
     <div class="sheet-head">
       <h1 class="sheet-title">Stores by ride time</h1>
       <span id="listCount" class="muted"></span>
+      <button id="btnRides" class="chip" type="button">My rides</button>
     </div>
     <p class="pace-row">
       <label for="pace">Your pace</label>
@@ -90,6 +96,20 @@
       Stores &amp; roads © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors ·
       routing by <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a>
     </p>
+  </div>
+
+  <!-- Ride log -->
+  <div id="ridesView" class="sheet-body" hidden>
+    <button id="btnRidesBack" class="backlink" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg> All stores
+    </button>
+    <div class="sheet-head">
+      <h1 class="sheet-title">My rides</h1>
+      <span id="rideCount" class="muted"></span>
+    </div>
+    <p class="muted ride-hint">Rides are recorded while you navigate, or tap the record button on the map
+      for any ride. They stay on this phone; share one as a GPX file to keep it or send it on.</p>
+    <ul id="rideList" class="ridelist"></ul>
   </div>
 
   <!-- Detail view -->

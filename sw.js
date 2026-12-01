@@ -5,7 +5,7 @@
  * them (bounded), and live re-routing needs a connection. */
 'use strict';
 
-var VERSION = 'pbc-v8';
+var VERSION = 'pbc-v9';
 var SHELL = VERSION + '-shell';
 var TILES = VERSION + '-tiles';
 var ROUTES = VERSION + '-routes';

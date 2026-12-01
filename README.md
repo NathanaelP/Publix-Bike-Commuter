@@ -35,6 +35,14 @@ here and a great deal safer. See [Why sidewalks](#why-sidewalks) below.
   home. It plans a fresh route (one-way streets differ on the way back); with no
   signal it uses the saved route in reverse. Ending the trip returns the app to
   its default, home → store.
+- **Ride log.** Every navigated ride is recorded, and the record button on the
+  map records any other ride. **My rides** lists each one with its real distance,
+  moving time and average speed next to what the app planned. **Show on map**
+  draws your track over the planned route and says how much of it you followed.
+  **Share GPX** sends the track to email, Drive or another app. **Use … mph**
+  sets the pace slider to your real average. Rides stay on the phone, and an
+  unfinished ride is recovered if the app is closed mid-ride. Recording needs the
+  app open: it pauses while you are in another app, such as Google Maps.
 - **Hand off to Google Maps** at any point. It opens straight into one
   continuous bike trip to the store, with no stops along the way. Google picks
   its own bike route, which may differ a little from the planned one.

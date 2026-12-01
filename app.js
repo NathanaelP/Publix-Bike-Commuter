@@ -386,6 +386,8 @@ function selectStore(store, openSheet) {
   }
   S.selected = store;
   S.liveRoute = null;
+  el.ridesView.hidden = true;
+  clearRideLayer();
   el.listView.hidden = true;
   el.detailView.hidden = false;
   if (openSheet) setSheet('half');
@@ -1312,6 +1314,322 @@ function routeBearingAt(coords, alongM) {
   return fixDist(p, q) < 1 ? null : fixBearing(p, q);
 }
 
+/* --------------------------------------------------------------- ride log */
+
+/* Rides are recorded while navigating, or any time with the record button, so
+ * the route actually ridden can be compared with the planned one and shared
+ * as a GPX file. They are kept on the phone (localStorage), newest last; an
+ * unfinished ride is saved as it goes so a closed app or a dead battery does
+ * not lose it.
+ *
+ * A point is [lat*1e5, lon*1e5, seconds since start, accuracy m], stored only
+ * after 5 m of movement or 30 s, which keeps an hour's ride near 50 KB. */
+var RIDES_KEY = 'pbc.rides', RIDE_LIVE_KEY = 'pbc.rideInProgress', MAX_RIDES = 40;
+var REC = null;          // { ride, watchId, byNav, savedAt }
+var rideLayer = null;
+var rideSharePlugin = null;
+
+function loadRides() {
+  try { return JSON.parse(localStorage.getItem(RIDES_KEY) || '[]'); } catch (e) { return []; }
+}
+
+function saveRides(list) {
+  while (list.length > MAX_RIDES) list.shift();
+  for (;;) {
+    try { localStorage.setItem(RIDES_KEY, JSON.stringify(list)); return true; }
+    catch (e) {
+      if (list.length <= 1) return false;
+      list.shift();                 // storage full: drop the oldest ride
+    }
+  }
+}
+
+function startRecording(kind) {
+  if (REC || !navigator.geolocation) return;
+  var store = kind === 'free' ? null : S.selected;
+  var planned = store ? activeRoute() : null;
+  REC = {
+    byNav: kind !== 'free',
+    savedAt: 0,
+    ride: {
+      id: Date.now(),
+      startedAt: Date.now(),
+      kind: kind,                       // 'out' (home → store), 'home', 'free'
+      storeRef: store ? store.ref : null,
+      storeName: store ? store.name : null,
+      profile: S.profile,
+      planned: planned ? { distance_m: planned.distance_m, paceKmh: S.paceKmh } : null,
+      pts: []
+    }
+  };
+  REC.watchId = navigator.geolocation.watchPosition(recordFix, function () { /* keep trying */ },
+    { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+  keepAwake(true);
+  syncRecordUi();
+}
+
+function recordFix(pos) {
+  if (!REC) return;
+  var c = pos.coords, ride = REC.ride;
+  if (c.accuracy > 50) return;                       // a poor fix adds zig-zags
+  var t = Math.round((pos.timestamp - ride.startedAt) / 1000);
+  var p = [Math.round(c.latitude * 1e5), Math.round(c.longitude * 1e5), Math.max(0, t),
+           Math.round(c.accuracy)];
+  var last = ride.pts[ride.pts.length - 1];
+  if (last) {
+    var moved = metersBetween(last[0] / 1e5, last[1] / 1e5, p[0] / 1e5, p[1] / 1e5);
+    if (moved < 5 && p[2] - last[2] < 30) return;
+    // A jump faster than 90 km/h is a GPS glitch (or a stale cached fix).
+    if (moved > 50 && moved / Math.max(1, p[2] - last[2]) > 25) return;
+  }
+  ride.pts.push(p);
+  if (Date.now() - REC.savedAt > 20000) {            // checkpoint the ride in progress
+    REC.savedAt = Date.now();
+    try { localStorage.setItem(RIDE_LIVE_KEY, JSON.stringify(ride)); } catch (e) { /* full */ }
+  }
+  syncRecordUi();
+}
+
+function stopRecording() {
+  if (!REC) return;
+  navigator.geolocation.clearWatch(REC.watchId);
+  var ride = REC.ride;
+  REC = null;
+  try { localStorage.removeItem(RIDE_LIVE_KEY); } catch (e) { /* ignore */ }
+  if (!S.navigating) keepAwake(false);
+  syncRecordUi();
+  finishRide(ride, false);
+}
+
+function finishRide(ride, recovered) {
+  ride.endedAt = ride.startedAt + 1000 * (ride.pts.length ? ride.pts[ride.pts.length - 1][2] : 0);
+  var st = rideStats(ride);
+  if (ride.pts.length < 2 || st.distM < 100) {
+    if (!recovered) toast('Ride too short to save.');
+    return;
+  }
+  var list = loadRides();
+  list.push(ride);
+  saveRides(list);
+  if (!el.ridesView.hidden) renderRides();
+  toast((recovered ? 'Recovered an unfinished ride: ' : 'Ride saved: ') + fmtDistShort(st.distM) +
+        ' in ' + fmtDur(st.movingS) + '. See My rides.');
+}
+
+/* A ride left unfinished when the app was closed is saved on the next start. */
+function recoverRide() {
+  var raw = null;
+  try { raw = localStorage.getItem(RIDE_LIVE_KEY); localStorage.removeItem(RIDE_LIVE_KEY); } catch (e) { return; }
+  if (!raw) return;
+  try { finishRide(JSON.parse(raw), true); } catch (e) { /* unreadable: drop it */ }
+}
+
+/* Distance, time on the move (stops at lights and doors excluded) and total. */
+function rideStats(ride) {
+  var dist = 0, moving = 0, movingDist = 0, pts = ride.pts;
+  for (var i = 1; i < pts.length; i++) {
+    var d = metersBetween(pts[i - 1][0] / 1e5, pts[i - 1][1] / 1e5, pts[i][0] / 1e5, pts[i][1] / 1e5);
+    var dt = pts[i][2] - pts[i - 1][2];
+    dist += d;
+    if (dt > 0 && dt <= 60 && d / dt >= 1.0) { moving += dt; movingDist += d; }
+  }
+  var total = pts.length ? pts[pts.length - 1][2] : 0;
+  return { distM: dist, movingS: moving, totalS: total,
+           kmh: moving ? movingDist / moving * 3.6 : 0 };
+}
+
+function toggleRecording() {
+  if (REC) {
+    if (REC.byNav) { toast('This ride is recording because you are navigating; tap End to finish.'); return; }
+    stopRecording();
+  } else {
+    startRecording('free');
+    toast('Recording your ride. Tap the button again to stop.');
+  }
+}
+
+function syncRecordUi() {
+  var on = !!REC;
+  el.btnRecord.classList.toggle('is-on', on);
+  el.btnRecord.setAttribute('aria-pressed', on ? 'true' : 'false');
+  el.btnRecord.title = on ? 'Stop recording' : 'Record a ride';
+  el.btnRecord.setAttribute('aria-label', el.btnRecord.title);
+  // The nav banner already shows progress; the pill is for rides without it.
+  el.recPill.hidden = !on || S.navigating;
+  if (on) {
+    var st = rideStats(REC.ride);
+    el.recText.textContent = 'Recording · ' + fmtDistShort(st.distM) + ' · ' +
+      fmtDur((Date.now() - REC.ride.startedAt) / 1000);
+  }
+}
+
+function rideTitle(ride) {
+  if (ride.kind === 'home') return 'Home from ' + (ride.storeName || 'a store');
+  if (ride.kind === 'out' && ride.storeName) return 'To ' + ride.storeName;
+  return 'Ride';
+}
+
+function rideWhen(ride) {
+  var d = new Date(ride.startedAt);
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' · ' +
+         d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function showRides() {
+  el.listView.hidden = true;
+  el.detailView.hidden = true;
+  el.ridesView.hidden = false;
+  setSheet('half');
+  renderRides();
+}
+
+function hideRides() {
+  clearRideLayer();
+  el.ridesView.hidden = true;
+  showList();
+}
+
+function renderRides() {
+  var list = loadRides().slice().reverse();
+  el.rideCount.textContent = list.length ? list.length + (list.length === 1 ? ' ride' : ' rides') : '';
+  if (!list.length) {
+    el.rideList.innerHTML = '<li class="ride-empty">No rides yet. Start Navigate, or tap the ' +
+      'record button on the map, and your ride will appear here.</li>';
+    return;
+  }
+  el.rideList.innerHTML = list.map(function (ride) {
+    var st = rideStats(ride);
+    var plan = '';
+    if (ride.planned) {
+      var planS = ride.planned.distance_m / (ride.planned.paceKmh * 1000 / 3600);
+      var u = paceUnits();
+      plan = '<div class="ride-plan muted">Planned ' + fmtDistShort(ride.planned.distance_m) +
+        ', ' + fmtDur(planS) + ' at ' + fmtPace(ride.planned.paceKmh / u.toKmh) + '</div>';
+    }
+    var pace = st.kmh ? snapPace(st.kmh) : 0;
+    return '<li data-id="' + ride.id + '">' +
+      '<div class="ride-head"><b>' + escapeHtml(rideTitle(ride)) + '</b>' +
+      '<span class="muted">' + escapeHtml(rideWhen(ride)) + '</span></div>' +
+      '<div class="ride-stats">' + fmtDistShort(st.distM) + ' · ' + fmtDur(st.movingS) + ' moving' +
+      (st.totalS - st.movingS > 60 ? ' (' + fmtDur(st.totalS) + ' total)' : '') +
+      (st.kmh ? ' · ' + fmtPace(st.kmh / paceUnits().toKmh) : '') + '</div>' + plan +
+      '<div class="ride-actions">' +
+      '<button class="btn" data-act="show" type="button">Show on map</button>' +
+      '<button class="btn" data-act="gpx" type="button">Share GPX</button>' +
+      (pace ? '<button class="btn" data-act="pace" type="button">Use ' + fmtPace(pace) + '</button>' : '') +
+      '<button class="btn btn-del" data-act="del" type="button">Delete</button>' +
+      '</div></li>';
+  }).join('');
+}
+
+function onRideAction(e) {
+  var b = e.target.closest('button[data-act]');
+  if (!b) return;
+  var id = +b.closest('li').dataset.id;
+  var list = loadRides(), ride = list.filter(function (r) { return r.id === id; })[0];
+  if (!ride) return;
+  var act = b.dataset.act;
+  if (act === 'show') showRideOnMap(ride);
+  else if (act === 'gpx') shareGpx(ride);
+  else if (act === 'pace') {
+    S.paceKmh = rideStats(ride).kmh;
+    syncPaceControl();
+    refresh();
+    renderRides();
+    toast('Pace set to ' + el.paceOut.textContent + ', your moving average on that ride.');
+  } else if (act === 'del') {
+    if (!window.confirm('Delete this ride?')) return;
+    saveRides(list.filter(function (r) { return r.id !== id; }));
+    clearRideLayer();
+    renderRides();
+  }
+}
+
+function clearRideLayer() {
+  if (rideLayer) { map.removeLayer(rideLayer); rideLayer = null; }
+}
+
+/* Draw the ride (purple) over the route the app planned for it (coloured by
+ * road type), and say how much of the ride followed the plan. */
+function showRideOnMap(ride) {
+  clearRideLayer();
+  drawRoute(null);
+  var css = getComputedStyle(document.documentElement);
+  var latlngs = ride.pts.map(function (p) { return [p[0] / 1e5, p[1] / 1e5]; });
+  rideLayer = L.layerGroup().addTo(map);
+  L.polyline(latlngs, { color: '#fff', weight: 9, opacity: .9 }).addTo(rideLayer);
+  L.polyline(latlngs, { color: css.getPropertyValue('--route-alt').trim(), weight: 5,
+                        opacity: 1 }).addTo(rideLayer);
+  map.fitBounds(L.latLngBounds(latlngs), {
+    paddingTopLeft: [40, topPx() + 16], paddingBottomRight: [40, sheetPx() + 20]
+  });
+  var store = ride.storeRef && S.stores.filter(function (s) { return s.ref === ride.storeRef; })[0];
+  if (!store || ride.kind === 'free') return;
+  loadDetail(store).then(function () {
+    var r = routeFor(store, ride.profile || S.profile);
+    if (!r || !r.geometry) return;
+    if (ride.kind === 'home') r = reverseRoute(r);
+    var latlngsPlan = r.geometry.map(function (c) { return [c[1], c[0]]; });
+    L.polyline(latlngsPlan, { color: css.getPropertyValue('--green').trim(), weight: 4,
+                              opacity: .8, dashArray: '6 8' }).addTo(rideLayer);
+    var on = 0;
+    ride.pts.forEach(function (p) {
+      if (projectOnRoute(r.geometry, p[0] / 1e5, p[1] / 1e5).offRouteM < 40) on++;
+    });
+    toast('Purple: your ride. Dashed green: the planned route. ' +
+          Math.round(100 * on / ride.pts.length) + '% of your ride was on it.');
+  });
+}
+
+function gpxFor(ride) {
+  function iso(sec) { return new Date(ride.startedAt + sec * 1000).toISOString(); }
+  var name = rideTitle(ride) + ' — ' + rideWhen(ride);
+  var pts = ride.pts.map(function (p) {
+    return '      <trkpt lat="' + (p[0] / 1e5).toFixed(5) + '" lon="' + (p[1] / 1e5).toFixed(5) +
+           '"><time>' + iso(p[2]) + '</time><hdop>' + (p[3] / 5).toFixed(1) + '</hdop></trkpt>';
+  }).join('\n');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<gpx version="1.1" creator="Publix Bike" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+    '  <metadata><name>' + escapeHtml(name) + '</name><time>' + iso(0) + '</time></metadata>\n' +
+    '  <trk>\n    <name>' + escapeHtml(name) + '</name>\n    <type>cycling</type>\n    <trkseg>\n' +
+    pts + '\n    </trkseg>\n  </trk>\n</gpx>\n';
+}
+
+function gpxFilename(ride) {
+  var d = new Date(ride.startedAt);
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  return 'ride-' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + '-' +
+         two(d.getHours()) + two(d.getMinutes()) +
+         (ride.storeRef ? (ride.kind === 'home' ? '-from-' : '-to-') + ride.storeRef : '') + '.gpx';
+}
+
+/* Android app: the RideShare plugin opens the share menu. Website: the Web
+ * Share API where it can share files, else a plain download. */
+function shareGpx(ride) {
+  var text = gpxFor(ride), name = gpxFilename(ride);
+  if (isNativeApp() && window.Capacitor.registerPlugin) {
+    try {
+      if (!rideSharePlugin) rideSharePlugin = window.Capacitor.registerPlugin('RideShare');
+      rideSharePlugin.shareText({ filename: name, text: text, mime: 'application/gpx+xml',
+                                  title: 'Share ride' })
+        .catch(function () { toast('Could not open the share menu. Update the app and try again.'); });
+      return;
+    } catch (e) { /* fall through */ }
+  }
+  var file = null;
+  try { file = new File([text], name, { type: 'application/gpx+xml' }); } catch (e) { /* old browser */ }
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: name }).catch(function () { /* cancelled */ });
+    return;
+  }
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/gpx+xml' }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
 /* ------------------------------------------------------------- navigation */
 
 function startNav() {
@@ -1326,6 +1644,8 @@ function startNav() {
   el.btnCompass.hidden = false;
   R.heading = null; R.lastFix = null;
   keepAwake(true);
+  startRecording(S.trip === 'home' ? 'home' : 'out');
+  syncRecordUi();
   if (S.headingUp) enableRotation();
   syncCompass();
 
@@ -1340,7 +1660,9 @@ function stopNav() {
   S.navigating = false;
   if (S.watchId != null) navigator.geolocation.clearWatch(S.watchId);
   S.watchId = null;
-  keepAwake(false);
+  if (REC && REC.byNav) stopRecording();
+  if (!REC) keepAwake(false);
+  syncRecordUi();
   disableRotation();
   el.btnCompass.hidden = true;
   if (meMarker) meMarker.getElement().classList.remove('has-heading');
@@ -1568,6 +1890,11 @@ function wire() {
     startNav();
   });
   el.btnHome.addEventListener('click', goHome);
+  el.btnRecord.addEventListener('click', toggleRecording);
+  el.btnRides.addEventListener('click', showRides);
+  el.btnRidesBack.addEventListener('click', hideRides);
+  el.rideList.addEventListener('click', onRideAction);
+  setInterval(function () { if (REC) syncRecordUi(); }, 15000);
   el.btnStopNav.addEventListener('click', stopNav);
   el.btnCompass.addEventListener('click', toggleHeadingUp);
   el.sheet.addEventListener('transitionend', layoutRotatedMap);
@@ -1588,6 +1915,8 @@ function showList() {
     if (S.navigating) stopNav();
     endTripHome();
   }
+  el.ridesView.hidden = true;
+  clearRideLayer();
   el.detailView.hidden = true;
   el.listView.hidden = false;
   S.selected = null;
@@ -1619,7 +1948,8 @@ function boot(storesDoc, indexDoc) {
    'dStore', 'dAddr', 'dTime', 'dTimeLbl', 'dDist', 'dArrive', 'dRoadBar', 'dRoadLegend', 'dWarn',
    'dSteps', 'dStepCount', 'dHours', 'btnNav', 'btnGmaps', 'btnCall', 'navBanner',
    'navIcon', 'navDist', 'navVerb', 'navRemaining', 'btnStopNav', 'toast', 'startLabel',
-   'btnCompass', 'rotAttr', 'btnHome'
+   'btnCompass', 'rotAttr', 'btnHome', 'btnRecord', 'recPill', 'recText', 'btnRides',
+   'ridesView', 'btnRidesBack', 'rideList', 'rideCount'
   ].forEach(function (id) { el[id] = document.getElementById(id); });
 
   el.startLabel.textContent = 'from ' + S.start.name;
@@ -1634,6 +1964,7 @@ function boot(storesDoc, indexDoc) {
   // Street names for turns; re-render once they arrive (the app works without).
   loadStreets().then(refresh);
   loadAvoid();
+  recoverRide();
   renderList();
   setSheet('half');
 
