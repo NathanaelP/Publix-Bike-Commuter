@@ -1709,6 +1709,7 @@ function onPosition(pos) {
 
   var proj = projectOnRoute(route.geometry, S.me.lat, S.me.lon);
   updateHeading(pos, route, proj);
+  layoutRotatedMap();     // the banner's height can change as its text does
   map.setView([S.me.lat, S.me.lon], Math.max(map.getZoom(), 16), { animate: true });
 
   // Drifted off the line for real? Ask BRouter for a fresh route from here.
