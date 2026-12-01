@@ -49,6 +49,12 @@ jobs:
           if not streets['names'] or not streets['ways']:
               sys.exit("data/streets.json is empty")
           print(f"{len(streets['names'])} street names")
+
+          # Park paths to keep live routes off (tools/build_routes.py).
+          avoid = json.load(open('data/avoid.json'))
+          if not isinstance(avoid.get('nogos'), list):
+              sys.exit("data/avoid.json has no nogos list")
+          print(f"{len(avoid['nogos'])} park paths blocked")
           CHECK
 
       # enablement only takes effect with a token that can administer the repo

@@ -653,6 +653,9 @@ function describeAt(track, m, untilM) {
     });
   }
   var top = Object.keys(votes).sort(function (a, b) { return votes[b] - votes[a]; })[0];
+  // A road mapped with a sidewalk is labelled Sidewalk but drawn on the road's
+  // centre line, so the name found is the road's: say where you actually ride.
+  if (top && run.label === 'Sidewalk') return 'the sidewalk along ' + top;
   if (top) return top;
 
   if (!OFFROAD.test(run.label) && !/service|parking/i.test(run.label)) {
@@ -812,12 +815,25 @@ function brouterProfileId(profile) {
     });
 }
 
+/* Paths inside parks that the planned routes would otherwise cut through
+ * (data/avoid.json, from tools/build_routes.py): parks close, so live routes
+ * are kept off them too. */
+var AVOID = [];
+
+function loadAvoid() {
+  return fetch('data/avoid.json')
+    .then(function (r) { return r.ok ? r.json() : { nogos: [] }; })
+    .then(function (doc) { AVOID = doc.nogos || []; })
+    .catch(function () { /* the profiles still steer off park trails */ });
+}
+
 /* One BRouter request between two points, parsed into our route shape.
  * destName names the destination in the final "Arrive at …" step. */
 function brouterRoute(from, to, profile, destName) {
   return brouterProfileId(profile).then(function (pid) {
     var url = BROUTER + '?lonlats=' + from.lon + ',' + from.lat + '|' + to.lon + ',' + to.lat +
-              '&profile=' + pid + '&alternativeidx=0&format=geojson&timode=2';
+              '&profile=' + pid + '&alternativeidx=0&format=geojson&timode=2' +
+              (AVOID.length ? '&nogos=' + AVOID.map(function (n) { return n.join(','); }).join('|') : '');
     return fetch(url);
   })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -947,6 +963,47 @@ function renderSelected() {
   }
 }
 
+/* Label and rating for one way, from BRouter's WayTags; the same rules as
+ * classify() in tools/build_routes.py. A road mapped with a sidewalk is ridden
+ * on it (the profiles price it so), and a footway that is not a sidewalk is a
+ * footpath, often a park or canal trail. */
+var ROAD_CLASS = {
+  cycleway: ['Bike path', 'great'], path: ['Path', 'great'],
+  pedestrian: ['Pedestrian street', 'good'],
+  track: ['Track', 'good'], living_street: ['Living street', 'great'],
+  residential: ['Residential street', 'great'],
+  service: ['Service road / parking aisle', 'good'],
+  unclassified: ['Minor road', 'good'], tertiary: ['Tertiary road', 'ok'],
+  tertiary_link: ['Tertiary road', 'ok'], secondary: ['Secondary road', 'busy'],
+  secondary_link: ['Secondary road', 'busy'], primary: ['Major arterial', 'busy'],
+  primary_link: ['Major arterial', 'busy'], trunk: ['Highway (trunk)', 'avoid'],
+  trunk_link: ['Highway ramp', 'avoid'], motorway: ['Interstate', 'avoid'],
+  motorway_link: ['Interstate ramp', 'avoid'], steps: ['Steps', 'ok']
+};
+var SIDEWALK_ROADS = /^(trunk|primary|secondary|tertiary)(_link)?$|^(unclassified|residential|living_street)$/;
+
+function classifyWay(tags) {
+  var hw = tags.highway || 'unknown';
+  if (hw === 'footway') {
+    return /^(sidewalk|crossing)$/.test(tags.footway || '') ? ['Sidewalk', 'good'] : ['Footpath', 'good'];
+  }
+  var sw = [tags.sidewalk, tags['sidewalk:both'], tags['sidewalk:left'], tags['sidewalk:right']];
+  if (SIDEWALK_ROADS.test(hw) &&
+      sw.some(function (v) { return /^(both|left|right|yes|separate)$/.test(v || ''); })) {
+    return ['Sidewalk', 'good'];
+  }
+  return ROAD_CLASS[hw] || [hw.replace(/_/g, ' '), 'ok'];
+}
+
+function parseTags(text) {
+  var tags = {};
+  String(text || '').split(' ').forEach(function (kv) {
+    var j = kv.indexOf('=');
+    if (j > 0) tags[kv.slice(0, j)] = kv.slice(j + 1);
+  });
+  return tags;
+}
+
 /* Turn a BRouter geojson response into the same shape as our baked routes. */
 function parseBrouter(doc, store) {
   var f = doc.features[0], p = f.properties;
@@ -984,20 +1041,6 @@ function parseBrouter(doc, store) {
                from_prev_m: Math.round(cum[cum.length - 1] - prev),
                lat: coords[coords.length - 1][1], lon: coords[coords.length - 1][0] });
 
-  var CLASS = {
-    cycleway: ['Bike path', 'great'], path: ['Path', 'great'],
-    footway: ['Sidewalk', 'good'], pedestrian: ['Pedestrian street', 'good'],
-    track: ['Track', 'good'], living_street: ['Living street', 'great'],
-    residential: ['Residential street', 'great'],
-    service: ['Service road / parking aisle', 'good'],
-    unclassified: ['Minor road', 'good'], tertiary: ['Tertiary road', 'ok'],
-    tertiary_link: ['Tertiary road', 'ok'], secondary: ['Secondary road', 'busy'],
-    secondary_link: ['Secondary road', 'busy'], primary: ['Major arterial', 'busy'],
-    primary_link: ['Major arterial', 'busy'], trunk: ['Highway (trunk)', 'avoid'],
-    trunk_link: ['Highway ramp', 'avoid'], motorway: ['Interstate', 'avoid'],
-    motorway_link: ['Interstate ramp', 'avoid'], steps: ['Steps', 'ok']
-  };
-
   // Road mix, from the same per-segment way tags the build script uses.
   var roads = [];
   var msgs = p.messages || [];
@@ -1005,13 +1048,8 @@ function parseBrouter(doc, store) {
     var hdr = msgs[0], iD = hdr.indexOf('Distance'), iT = hdr.indexOf('WayTags');
     var acc = {};
     msgs.slice(1).forEach(function (row) {
-      var tags = {};
-      String(row[iT] || '').split(' ').forEach(function (kv) {
-        var j = kv.indexOf('=');
-        if (j > 0) tags[kv.slice(0, j)] = kv.slice(j + 1);
-      });
-      var hw = tags.highway || 'unknown';
-      var c = CLASS[hw] || [hw.replace(/_/g, ' '), 'ok'];
+      var tags = parseTags(row[iT]);
+      var c = classifyWay(tags);
       var e = acc[c[0]] || (acc[c[0]] = { label: c[0], rating: c[1], m: 0 });
       e.m += parseInt(row[iD], 10) || 0;
       if (/(lane|track)$/.test(tags.cycleway || '')) {
@@ -1036,14 +1074,9 @@ function parseBrouter(doc, store) {
         }
       }
       if (end < 0) return;
-      var tg = {};
-      String(row[hT] || '').split(' ').forEach(function (kv) {
-        var i = kv.indexOf('=');
-        if (i > 0) tg[kv.slice(0, i)] = kv.slice(i + 1);
-      });
-      var cl = CLASS[tg.highway] || ['Road', 'ok'];
+      var cl = classifyWay(parseTags(row[hT]));
       var last = segments[segments.length - 1];
-      if (last && last.rating === cl[1]) last.end = end;
+      if (last && last.rating === cl[1] && last.label === cl[0]) last.end = end;
       else segments.push({ rating: cl[1], label: cl[0], start: pos, end: end });
       pos = end;
     });
@@ -1600,6 +1633,7 @@ function boot(storesDoc, indexDoc) {
   wire();
   // Street names for turns; re-render once they arrive (the app works without).
   loadStreets().then(refresh);
+  loadAvoid();
   renderList();
   setSheet('half');
 

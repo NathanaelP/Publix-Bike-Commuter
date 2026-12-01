@@ -200,6 +200,41 @@ Sidewalks are not free of risk — they trade exposure to fast traffic for
 conflicts at driveways and intersections — so they are rated *good* rather than
 *best* in the road mix, below a quiet residential street or a proper bike path.
 
+### Main-road sidewalks over side streets
+
+Riding it showed the first profiles leaned too hard on side streets: they would
+zig-zag through neighbourhoods to save a few metres, onto streets with no
+sidewalk or a narrow one, when the main road had a broad, continuous sidewalk.
+The profiles now read OpenStreetMap's sidewalk tags:
+
+| Way | Priced as |
+|---|---|
+| `footway=sidewalk`, or a road tagged `sidewalk=both/left/right/yes/separate` | a sidewalk — the best everyday option, whatever the traffic beside it |
+| a main road with a bike lane and no sidewalk tags | probably has a sidewalk (modern arterials nearly always do) |
+| a side street with no sidewalk tags | a little above a known sidewalk |
+| any road tagged `sidewalk=no` | dearer — you are in the traffic lane — and much dearer on through roads |
+
+So #1179 Pleasant Hill Commons now goes US 192 → Hoagland Boulevard → Pleasant
+Hill Road instead of through side streets, and #1607 and #812 keep to Vineland
+Road. Sidewalk *width* is almost never mapped, so "broad" cannot be told apart
+from "narrow"; where a road you know has good sidewalks is routed around, the
+fix is to add `sidewalk=both` to it in OpenStreetMap (the StreetComplete app on
+Android asks exactly that question), and BRouter picks it up within days.
+
+### No shortcuts through parks
+
+Parks close, often at dusk, so a trail through one is a shortcut that may not
+exist when you ride. Two layers keep routes out:
+
+- `tools/build_routes.py` checks every route against OpenStreetMap's park,
+  nature-reserve and protected-area outlines. Any path a route takes inside one,
+  away from public roads (a sidewalk along a road that crosses a park is fine),
+  gets a BRouter no-go point, and the route is planned again until none do. The
+  points are saved to `data/avoid.json`, and the app sends them with every live
+  re-route.
+- The profiles triple the cost of footpaths and trails in green areas, so live
+  re-routes elsewhere stay off park trails too.
+
 ## About the store set
 
 Publix's internal district rosters aren't published anywhere I can read, so

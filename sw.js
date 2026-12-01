@@ -5,7 +5,7 @@
  * them (bounded), and live re-routing needs a connection. */
 'use strict';
 
-var VERSION = 'pbc-v7';
+var VERSION = 'pbc-v8';
 var SHELL = VERSION + '-shell';
 var TILES = VERSION + '-tiles';
 var ROUTES = VERSION + '-routes';
@@ -28,6 +28,7 @@ var SHELL_FILES = [
   'data/stores.json',
   'data/routes-index.json',
   'data/streets.json',
+  'data/avoid.json',
   'profiles/florida-balanced.brf',
   'profiles/florida-calm.brf',
   'icons/icon-192.png',
