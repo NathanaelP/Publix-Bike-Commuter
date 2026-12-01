@@ -240,8 +240,15 @@ exist when you ride. Two layers keep routes out:
   gets a BRouter no-go point, and the route is planned again until none do. The
   points are saved to `data/avoid.json`, and the app sends them with every live
   re-route.
-- The profiles triple the cost of footpaths and trails in green areas, so live
-  re-routes elsewhere stay off park trails too.
+- Live re-routes can start anywhere, so the build also blocks every path inside
+  the sizeable parks within 15 km of home that lie near a route — Shingle
+  Creek Regional Park among them — with a no-go point every 100 m, nearest home
+  first, up to 450 points (gated theme parks and zoos are left out: their paths
+  are private anyway). `build_routes.py --park-blocks-only` refreshes them.
+  Even BRouter's stock bike profile, which heads straight for the Shingle Creek
+  trail, goes round with these in place.
+- The profiles triple the cost of footpaths and trails in green areas, as a
+  last line of defence further out.
 
 ## About the store set
 

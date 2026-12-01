@@ -216,7 +216,7 @@ OVERPASS = [
 
 def fetch_parks(bbox):
     """Park outlines as {name, segs, bbox}; even-odd over all ring segments."""
-    cache = CACHE / ("parks_%.2f_%.2f_%.2f_%.2f.json" % bbox)
+    cache = CACHE / ("parks3_%.2f_%.2f_%.2f_%.2f.json" % bbox)
     if cache.exists():
         return json.load(open(cache))
     bb = "%f,%f,%f,%f" % bbox
@@ -255,7 +255,10 @@ def fetch_parks(bbox):
             continue
         xs = [c for sg in segs for c in (sg[0], sg[2])]
         ys = [c for sg in segs for c in (sg[1], sg[3])]
-        parks.append({"name": el.get("tags", {}).get("name"),
+        tags = el.get("tags", {})
+        parks.append({"name": tags.get("name"),
+                      "kind": (tags["tourism"] if tags.get("tourism") in ("theme_park", "zoo")
+                               else tags.get("leisure") or tags.get("boundary")),
                       "bbox": [min(xs), min(ys), max(xs), max(ys)], "segs": segs})
     cache.write_text(json.dumps(parks))
     return parks
@@ -362,6 +365,11 @@ def park_path_blocks(parks, roads, home, route_dir):
     for park in parks:
         x0, y0, x1, y1 = park["bbox"]
         if haversine_m((x0, y0), (x1, y1)) < BLOCK_MIN_PARK_M:
+            continue
+        # Theme parks and zoos are gated campuses whose paths are private
+        # anyway (and planned routes are still checked against them); spend
+        # the budget on parks with public trails that close at night.
+        if park.get("kind") in ("theme_park", "zoo"):
             continue
         if x1 < hlon - dlon or x0 > hlon + dlon or y1 < hlat - dlat or y0 > hlat + dlat:
             continue
