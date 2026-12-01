@@ -1128,7 +1128,7 @@ function isNativeApp() {
  * app this is the KeepAwake plugin in apk/ (the WebView has no Wake Lock API);
  * on the website it is the Screen Wake Lock API, which the browser drops
  * whenever the page is hidden, so it is re-requested when the page returns. */
-var keepAwakePlugin = null, wakeSentinel = null;
+var keepAwakePlugin = null, wakeSentinel = null, wakePending = false, wakeWanted = false;
 
 function keepAwake(on) {
   if (isNativeApp() && window.Capacitor.registerPlugin) {
@@ -1143,17 +1143,22 @@ function keepAwake(on) {
 }
 
 function webWakeLock(on) {
+  wakeWanted = on;
   if (!on) {
     if (wakeSentinel) { wakeSentinel.release().catch(function () {}); wakeSentinel = null; }
     return;
   }
-  if (!navigator.wakeLock || wakeSentinel) return;
+  if (!navigator.wakeLock || wakeSentinel || wakePending) return;
+  wakePending = true;
   navigator.wakeLock.request('screen').then(function (sentinel) {
+    wakePending = false;
+    // Released while the request was in flight: let go straight away.
+    if (!wakeWanted) { sentinel.release().catch(function () {}); return; }
     wakeSentinel = sentinel;
     sentinel.addEventListener('release', function () {
       if (wakeSentinel === sentinel) wakeSentinel = null;
     });
-  }).catch(function () { /* not allowed right now (e.g. battery saver) */ });
+  }).catch(function () { wakePending = false; /* not allowed now (e.g. battery saver) */ });
 }
 
 /* ------------------------------------------------------- heading-up map */
@@ -1379,8 +1384,21 @@ function recordFix(pos) {
   if (last) {
     var moved = metersBetween(last[0] / 1e5, last[1] / 1e5, p[0] / 1e5, p[1] / 1e5);
     if (moved < 5 && p[2] - last[2] < 30) return;
-    // A jump faster than 90 km/h is a GPS glitch (or a stale cached fix).
-    if (moved > 50 && moved / Math.max(1, p[2] - last[2]) > 25) return;
+    // A jump faster than 90 km/h is a GPS glitch: skip it. But if the next
+    // fixes keep agreeing with each other, it was the last kept point that was
+    // wrong (a stale cached fix), so start again from where they are.
+    if (moved > 50 && moved / Math.max(1, p[2] - last[2]) > 25) {
+      var j = REC.jumps || (REC.jumps = []);
+      var pj = j[j.length - 1];
+      if (pj && metersBetween(pj[0] / 1e5, pj[1] / 1e5, p[0] / 1e5, p[1] / 1e5) >
+                Math.max(50, 25 * Math.max(1, p[2] - pj[2]))) j.length = 0;
+      j.push(p);
+      if (j.length < 3) return;
+      if (ride.pts.length === 1) ride.pts.length = 0;   // the stale first fix
+      REC.jumps = [];
+    } else {
+      REC.jumps = [];
+    }
   }
   ride.pts.push(p);
   if (Date.now() - REC.savedAt > 20000) {            // checkpoint the ride in progress
